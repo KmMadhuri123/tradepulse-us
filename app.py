@@ -58,6 +58,15 @@ def fetch_and_prepare(ticker_symbol):
     ema12 = df["Close"].ewm(span=12, adjust=False).mean()
     ema26 = df["Close"].ewm(span=26, adjust=False).mean()
     df["MACD"] = ema12 - ema26
+    macd_signal = df["MACD"].ewm(span=9, adjust=False).mean()
+    df["MACD_Hist"] = df["MACD"] - macd_signal
+
+    bb_mid = df["Close"].rolling(20).mean()
+    bb_std = df["Close"].rolling(20).std()
+    bb_upper = bb_mid + (2 * bb_std)
+    bb_lower = bb_mid - (2 * bb_std)
+    df["BB_PctB"] = (df["Close"] - bb_lower) / (bb_upper - bb_lower)
+    df["BB_Width"] = (bb_upper - bb_lower) / bb_mid
 
     df = df.dropna()
     return df, df.iloc[-1:]
