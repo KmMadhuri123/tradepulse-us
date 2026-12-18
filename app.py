@@ -1,3 +1,5 @@
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import streamlit as st
 import yfinance as yf
 import pandas as pd
@@ -18,10 +20,42 @@ artifact = load_model()
 model = artifact["model"]
 feature_cols = artifact["features"]
 labels = artifact["labels"]
+conf_threshold = artifact.get("confidence_threshold")
 
-# Sidebar controls
+def get_conviction(probs: np.ndarray):
+    sorted_p = np.sort(probs)[::-1]
+    margin_pct = round(float(sorted_p[0] - sorted_p[1]) * 100, 1)
+    if margin_pct < 6:
+        return "⚠️ Low Conviction (Mixed Signal)", f"Probabilities are very close ({margin_pct}% gap) — treat with caution."
+    elif margin_pct < 15:
+        return "🟡 Moderate Conviction", f"Clear lean, with a {margin_pct}% gap over the runner-up."
+    else:
+        return "🟢 High Conviction", f"Strong model agreement ({margin_pct}% gap)."
+
+def get_vix_note(vix_val: float):
+    if vix_val < 15:
+        return "🟢 Calm", "Market is steady; normal price swings."
+    elif vix_val < 20:
+        return "🟡 Slightly Elevated", "Mild caution in the market."
+    elif vix_val < 30:
+        return "🟠 Nervous", "Investors are uneasy; expect bigger swings."
+    else:
+        return "🔴 High Fear", "Panic territory; prices swinging wildly."
+
+@st.cache_data(ttl=3600)
+def get_stock_industry(ticker_symbol: str):
+    try:
+        info = yf.Ticker(ticker_symbol).info
+        return {
+            "company_name": info.get("shortName") or ticker_symbol,
+            "sector": info.get("sector") or "N/A",
+            "industry": info.get("industry") or "N/A",
+        }
+    except Exception:
+        return {"company_name": ticker_symbol, "sector": "N/A", "industry": "N/A"}
+
 st.sidebar.header("Select a US Stock")
-default_tickers = ["AAPL", "NVDA", "MSFT", "AMZN", "TSLA"]
+default_tickers = ["AAPL", "NVDA", "MSFT", "AMZN", "TSLA", "JPM", "JNJ", "WMT", "XOM"]
 selected_ticker = st.sidebar.selectbox("Popular Tickers", default_tickers)
 custom_ticker = st.sidebar.text_input("Or type any US ticker (e.g., GOOGL, META):", "").upper().strip()
 ticker = custom_ticker if custom_ticker else selected_ticker
@@ -36,6 +70,10 @@ def fetch_and_prepare(ticker_symbol):
 
     if isinstance(stock.columns, pd.MultiIndex):
         stock.columns = stock.columns.get_level_values(0)
+
+    now_et = datetime.now(ZoneInfo("America/New_York"))
+    if stock.index[-1].date() == now_et.date() and (now_et.hour, now_et.minute) < (16, 0):
+        stock = stock.iloc[:-1]
 
     df = stock.copy()
     df = df.join(macro, how="left")
@@ -74,21 +112,36 @@ def fetch_and_prepare(ticker_symbol):
 if analyze_btn or ticker:
     with st.spinner(f"Fetching live market data for {ticker}..."):
         hist_df, latest_row = fetch_and_prepare(ticker)
+        meta = get_stock_industry(ticker)
 
     if hist_df is None or latest_row.empty:
         st.error(f"Could not find data for ticker '{ticker}'.")
     else:
         X_live = latest_row[feature_cols]
-        pred_class = int(model.predict(X_live)[0])
         probs = model.predict_proba(X_live)[0]
+
+        if conf_threshold is None:
+            pred_class = int(np.argmax(probs))
+        else:
+            pred_class = 2 if probs[2] >= conf_threshold else (0 if probs[0] >= conf_threshold else 1)
+
         signal = labels[pred_class]
         signal_colors = {"Buy": "🟢 BUY", "Hold": "🟡 HOLD", "Sell": "🔴 SELL"}
+        conviction_badge, conviction_note = get_conviction(probs)
+        vix_val = float(latest_row["^VIX"].values[0])
+        vix_badge, vix_note = get_vix_note(vix_val)
+
+        st.markdown(f"### {meta['company_name']} (`{ticker}`)")
+        st.caption(f"🏢 **Sector:** {meta['sector']}  |  **Industry:** {meta['industry']}  |  📅 Data as of: {latest_row.index[0].date()}")
 
         col1, col2, col3, col4 = st.columns(4)
         col1.metric("5-Day Signal", signal_colors[signal])
         col2.metric("Latest Price (USD)", f"${latest_row['Close'].values[0]:.2f}")
         col3.metric("USD/INR Rate", f"₹{latest_row['USDINR=X'].values[0]:.2f}")
-        col4.metric("Market Fear (^VIX)", f"{latest_row['^VIX'].values[0]:.2f}")
+        col4.metric("Market Fear (^VIX)", f"{vix_val:.2f}")
+
+        st.markdown(f"**{conviction_badge}** — {conviction_note}")
+        st.markdown(f"**Market Fear (^VIX):** {vix_badge} — {vix_note}")
 
         st.divider()
         left, right = st.columns([1, 2])
@@ -107,12 +160,12 @@ if analyze_btn or ticker:
         with right:
             st.subheader(f"{ticker} — Recent Price Trend (USD)")
             fig = go.Figure()
-            fig.add_trace(go.Scatter(x=hist_df.index, y=hist_df["Close"], mode="lines", name="Close"))
+            fig.add_trace(go.Scatter(x=hist_df.index, y=hist_df["Close"], mode="lines", name="Price"))
             fig.add_trace(go.Scatter(x=hist_df.index, y=hist_df["SMA_10"], mode="lines", name="10-Day Avg", line=dict(dash="dot")))
             fig.update_layout(margin=dict(l=0, r=0, t=10, b=0), height=320)
             st.plotly_chart(fig, use_container_width=True)
 
-        with st.expander("See the 9 live features fed into the model"):
+        with st.expander("See the 12 live features fed into the model"):
             st.dataframe(X_live.round(4))
 
 st.info("Educational machine learning project — not financial advice.")
