@@ -36,9 +36,18 @@
     }
 
     .card { background: var(--card); border-radius: 12px; padding: 18px; margin-bottom: 16px; }
+    .meta-row { color: var(--muted); font-size: 0.9rem; margin-bottom: 14px; }
     .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
     .kpi-label { color: var(--muted); font-size: 0.82rem; }
     .kpi-value { font-size: 1.4rem; font-weight: 700; margin-top: 4px; }
+    .kpi-note { color: var(--muted); font-size: 0.78rem; margin-top: 4px; line-height: 1.3; }
+
+    .badge-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px solid #334155; }
+    .badge {
+      display: inline-block; padding: 4px 12px; border-radius: 999px;
+      font-weight: 600; font-size: 0.84rem;
+    }
+    .badge-note { color: var(--muted); font-size: 0.84rem; }
 
     .bar-row { display: flex; align-items: center; gap: 10px; margin: 12px 0; }
     .bar-label { width: 42px; font-weight: 600; font-size: 0.9rem; }
@@ -48,7 +57,6 @@
 
     .note { color: var(--muted); font-size: 0.8rem; text-align: center; margin-top: 20px; }
 
-    /* Mobile & Tablet responsiveness */
     @media (max-width: 640px) {
       h1 { font-size: 1.5rem; }
       .grid { grid-template-columns: repeat(2, 1fr); }
@@ -79,22 +87,31 @@
     <div id="status" class="subtitle"></div>
 
     <div id="result" style="display:none;">
-      <div class="card grid">
-        <div>
-          <div class="kpi-label">5-Day Signal</div>
-          <div class="kpi-value" id="signalVal">-</div>
+      <div class="card">
+        <div id="stockMeta" class="meta-row"></div>
+        <div class="grid">
+          <div>
+            <div class="kpi-label">5-Day Signal</div>
+            <div class="kpi-value" id="signalVal">-</div>
+          </div>
+          <div>
+            <div class="kpi-label">Latest Price</div>
+            <div class="kpi-value" id="closeVal">-</div>
+          </div>
+          <div>
+            <div class="kpi-label">USD/INR</div>
+            <div class="kpi-value" id="fxVal">-</div>
+          </div>
+          <div>
+            <div class="kpi-label">Market Fear (^VIX)</div>
+            <div class="kpi-value" id="vixVal">-</div>
+            <div class="kpi-note" id="vixNote"></div>
+          </div>
         </div>
-        <div>
-          <div class="kpi-label">Latest Price</div>
-          <div class="kpi-value" id="closeVal">-</div>
-        </div>
-        <div>
-          <div class="kpi-label">USD/INR</div>
-          <div class="kpi-value" id="fxVal">-</div>
-        </div>
-        <div>
-          <div class="kpi-label">Market Fear (^VIX)</div>
-          <div class="kpi-value" id="vixVal">-</div>
+
+        <div class="badge-row">
+          <span id="convictionBadge" class="badge"></span>
+          <span id="convictionNote" class="badge-note"></span>
         </div>
       </div>
 
@@ -145,15 +162,36 @@
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || "Failed to fetch signal");
 
+        document.getElementById("stockMeta").textContent =
+          `${data.company_name} (${data.ticker}) • ${data.sector} — ${data.industry} • Data as of ${data.as_of_date}`;
+
         const signalEl = document.getElementById("signalVal");
         signalEl.textContent = data.signal.toUpperCase();
         signalEl.style.color =
           data.signal === "Buy" ? "var(--buy)" :
           data.signal === "Sell" ? "var(--sell)" : "var(--hold)";
 
-        document.getElementById("closeVal").textContent = `$${data.close_usd.toFixed(2)}`;
+        document.getElementById("closeVal").textContent = `$${data.latest_price_usd.toFixed(2)}`;
         document.getElementById("fxVal").textContent = `₹${data.usdinr.toFixed(2)}`;
         document.getElementById("vixVal").textContent = data.vix.toFixed(2);
+
+        const vixEmoji =
+          data.vix < 15 ? "🟢" :
+          data.vix < 20 ? "🟡" :
+          data.vix < 30 ? "🟠" : "🔴";
+        document.getElementById("vixNote").textContent =
+          `${vixEmoji} ${data.vix_label} — ${data.vix_note}`;
+
+        const badge = document.getElementById("convictionBadge");
+        badge.textContent = data.conviction;
+        if (data.conviction.includes("High")) {
+          badge.style.background = "#064e3b"; badge.style.color = "#6ee7b7";
+        } else if (data.conviction.includes("Moderate")) {
+          badge.style.background = "#78350f"; badge.style.color = "#fde68a";
+        } else {
+          badge.style.background = "#3f3f46"; badge.style.color = "#fca5a5";
+        }
+        document.getElementById("convictionNote").textContent = data.conviction_note;
 
         document.getElementById("barSell").style.width = `${data.probabilities.Sell}%`;
         document.getElementById("pctSell").textContent = `${data.probabilities.Sell}%`;
