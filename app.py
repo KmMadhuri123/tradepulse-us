@@ -86,7 +86,7 @@ if analyze_btn or ticker:
 
         col1, col2, col3, col4 = st.columns(4)
         col1.metric("5-Day Signal", signal_colors[signal])
-        col2.metric("Latest Close (USD)", f"${latest_row['Close'].values[0]:.2f}")
+        col2.metric("Latest Price (USD)", f"${latest_row['Close'].values[0]:.2f}")
         col3.metric("USD/INR Rate", f"₹{latest_row['USDINR=X'].values[0]:.2f}")
         col4.metric("Market Fear (^VIX)", f"{latest_row['^VIX'].values[0]:.2f}")
 
